@@ -1,0 +1,11 @@
+build/
+target/
+*.class
+*.bin
+*.jar
+*.zip
+*.log
+.idea/
+.vscode/
+__pycache__/
+*.pyc

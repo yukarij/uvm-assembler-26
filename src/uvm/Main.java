@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.LinkedHashMap;
+import java.util.HashSet;
+import java.util.Set;
 
 public final class Main {
     private static final int LOAD = 0;
@@ -30,7 +32,7 @@ public final class Main {
         }
     }
 
-    private record Options(Path source, Path output, boolean test) { }
+    private record Options(Path source, Path output, boolean test, boolean ir) { }
 
     public static void main(String[] arguments) {
         try {
@@ -39,7 +41,7 @@ public final class Main {
                 return;
             }
             if (arguments.length == 1 && arguments[0].equals("--help")) {
-                System.out.println("Usage: --source FILE.csv --output FILE.bin [--test]");
+                System.out.println("Usage: --source FILE.csv --output FILE.bin [--test] [--ir]");
                 return;
             }
             assemble(options(arguments));
@@ -51,14 +53,13 @@ public final class Main {
 
     private static Options options(String[] arguments) {
         Map<String, String> paths = new LinkedHashMap<>();
-        boolean test = false;
+        Set<String> flags = new HashSet<>();
         for (int index = 0; index < arguments.length; index++) {
             String argument = arguments[index];
-            if (argument.equals("--test")) {
-                if (test) {
-                    throw new IllegalArgumentException("Repeated --test");
+            if (argument.equals("--test") || argument.equals("--ir")) {
+                if (!flags.add(argument)) {
+                    throw new IllegalArgumentException("Repeated option: " + argument);
                 }
-                test = true;
             } else {
                 addPath(paths, argument, next(arguments, ++index));
             }
@@ -66,7 +67,8 @@ public final class Main {
         if (!paths.containsKey("--source") || !paths.containsKey("--output")) {
             throw new IllegalArgumentException("Both --source and --output are required");
         }
-        return new Options(Path.of(paths.get("--source")), Path.of(paths.get("--output")), test);
+        return new Options(Path.of(paths.get("--source")), Path.of(paths.get("--output")),
+                flags.contains("--test"), flags.contains("--ir"));
     }
 
     private static void addPath(Map<String, String> paths, String name, String value) {
@@ -87,8 +89,25 @@ public final class Main {
 
     private static void assemble(Options options) throws IOException {
         List<Instruction> program = parse(Files.readString(options.source(), StandardCharsets.UTF_8));
+        if (options.ir()) {
+            if (options.test()) {
+                program.forEach(instruction -> System.out.println(instruction.fields()));
+            }
+            return;
+        }
+        byte[] binary = Encoder.program(program);
+        if (options.source().toAbsolutePath().normalize().equals(options.output().toAbsolutePath().normalize())
+                || Files.exists(options.output()) && Files.isSameFile(options.source(), options.output())) {
+            throw new IllegalArgumentException("Source and output must be different files");
+        }
+        Path parent = options.output().toAbsolutePath().getParent();
+        Files.createDirectories(parent);
+        Files.write(options.output(), binary);
+        System.out.println("Size: " + Files.size(options.output()) + " bytes");
         if (options.test()) {
-            program.forEach(instruction -> System.out.println(instruction.fields()));
+            for (Instruction instruction : program) {
+                System.out.println(Encoder.hex(Encoder.instruction(instruction)));
+            }
         }
     }
 
@@ -148,7 +167,8 @@ public final class Main {
         int cBits = instruction.a() == LOAD ? CONSTANT_BITS : ADDRESS_BITS;
         range(instruction.b(), bBits, "B");
         range(instruction.c(), cBits, "C");
-        range(instruction.d(), OFFSET_BITS, "D");
+        int dBits = instruction.a() == READ ? ADDRESS_BITS : OFFSET_BITS;
+        range(instruction.d(), dBits, "D");
         if ((instruction.a() == LOAD || instruction.a() == NOT) && instruction.d() != 0) {
             throw new IllegalArgumentException("Command does not have field D");
         }
@@ -172,4 +192,3 @@ public final class Main {
         System.out.println("PASS: four specification field sequences");
     }
 }
-
